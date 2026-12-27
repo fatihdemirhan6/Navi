@@ -4,11 +4,13 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Navigasyon 3D</title>
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
     html, body { width: 100%; height: 100%; overflow: hidden; background: #0b1120; font-family: sans-serif; color: #f8fafc; }
-    #map, #fallback { position: absolute; inset: 0; width: 100%; height: 100%; }
-    #fallback { display: none; background: radial-gradient(circle at 50% 25%, #172554, #060a14 75%); }
+    #map { position: absolute; inset: 0; width: 100%; height: 100%; }
+    .maplibregl-canvas { filter: brightness(0.72) contrast(1.15) saturate(0.85) hue-rotate(185deg) invert(1); }
     .top-bar { position: fixed; top: calc(12px + env(safe-area-inset-top)); left: 12px; right: 12px; z-index: 30; display: flex; flex-direction: column; gap: 8px; max-width: 520px; margin: 0 auto; }
     .search-box { display: flex; gap: 8px; background: rgba(15,23,42,0.92); border: 1px solid rgba(56,189,248,0.4); border-radius: 14px; padding: 8px; }
     .search-box input { flex: 1; background: transparent; border: none; outline: none; color: #fff; font-size: 15px; padding: 6px 8px; }
@@ -22,13 +24,10 @@
     .car-overlay { position: fixed; left: 50%; bottom: calc(68px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 25; pointer-events: none; width: 98px; height: 116px; }
     .bottom-bar { position: fixed; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 30; display: flex; gap: 8px; }
     .bottom-bar .btn { flex: 1; padding: 11px 8px; font-size: 13px; }
-    #status { position: fixed; left: 12px; bottom: calc(188px + env(safe-area-inset-bottom)); z-index: 30; font-size: 11px; color: #94a3b8; background: rgba(2,6,23,0.75); padding: 4px 8px; border-radius: 8px; display: none; }
   </style>
 </head>
 <body>
   <div id="map"></div>
-  <canvas id="fallback"></canvas>
-  <div id="status"></div>
 
   <div class="top-bar">
     <div class="search-box">
@@ -62,98 +61,39 @@
 
   <script>
     const INITIAL_CENTER = [32.8597, 39.9334];
+    const map = new maplibregl.Map({
+      container: 'map',
+      style: {
+        version: 8,
+        sources: {
+          osm: {
+            type: 'raster',
+            tiles: [
+              'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
+            ],
+            tileSize: 256,
+            attribution: '© OpenStreetMap'
+          }
+        },
+        layers: [{ id: 'osm', type: 'raster', source: 'osm' }]
+      },
+      center: INITIAL_CENTER,
+      zoom: 16,
+      pitch: 65,
+      bearing: 0
+    });
+
     let currentPos = [...INITIAL_CENTER], destMarker = null, routeCoords = [], simTimer = null, simIndex = 0, watchId = null;
-    let map = null, useFallback = false, roadOffset = 0;
-
-    const statusEl = document.getElementById('status');
-    const fallbackCanvas = document.getElementById('fallback');
-    const fctx = fallbackCanvas.getContext('2d');
-
-    function showStatus(msg) {
-      statusEl.textContent = msg;
-      statusEl.style.display = 'block';
-    }
-
-    function drawFallbackLoop() {
-      if (!useFallback) return;
-      const w = fallbackCanvas.width = window.innerWidth;
-      const h = fallbackCanvas.height = window.innerHeight;
-      fctx.clearRect(0, 0, w, h);
-
-      // 3D perspektif yol
-      roadOffset = (roadOffset + (simTimer ? 18 : 0)) % 60;
-      fctx.fillStyle = '#0f172a';
-      fctx.beginPath();
-      fctx.moveTo(w * 0.42, 0);
-      fctx.lineTo(w * 0.58, 0);
-      fctx.lineTo(w * 0.92, h);
-      fctx.lineTo(w * 0.08, h);
-      fctx.closePath();
-      fctx.fill();
-
-      fctx.strokeStyle = '#38bdf8';
-      fctx.lineWidth = 4;
-      fctx.setLineDash([28, 32]);
-      fctx.lineDashOffset = -roadOffset;
-      fctx.beginPath();
-      fctx.moveTo(w * 0.5, 0);
-      fctx.lineTo(w * 0.5, h);
-      fctx.stroke();
-      fctx.setLineDash([]);
-      requestAnimationFrame(drawFallbackLoop);
-    }
-
-    function enableFallback(reason) {
-      if (useFallback) return;
-      useFallback = true;
-      document.getElementById('map').style.display = 'none';
-      fallbackCanvas.style.display = 'block';
-      showStatus('Çevrimdışı/yedek yol modu: ' + reason);
-      drawFallbackLoop();
-    }
-
-    function loadScript(src) {
-      return new Promise((resolve, reject) => {
-        const s = document.createElement('script');
-        s.src = src;
-        s.onload = resolve;
-        s.onerror = reject;
-        document.head.appendChild(s);
-      });
-    }
-
-    function loadCss(href) {
-      const l = document.createElement('link');
-      l.rel = 'stylesheet';
-      l.href = href;
-      document.head.appendChild(l);
-    }
-
-    async function initMap() {
-      try {
-        loadCss('https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css');
-        await loadScript('https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js');
-        map = new maplibregl.Map({
-          container: 'map',
-          style: {
-            version: 8,
-            sources: {
-              cartoDark: {
-                type: 'raster',
-                tiles: ['https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png'],
-                tileSize: 256
-              }
-            },
-            layers: [{ id: 'cartoDark', type: 'raster', source: 'cartoDark' }]
-          },
-          center: INITIAL_CENTER, zoom: 16, pitch: 65, bearing: 0
-        });
-        map.on('error', () => enableFallback('harita tiles yüklenemedi'));
-        map.on('click', e => drawRoute([e.lngLat.lng, e.lngLat.lat]));
-      } catch (e) {
-        enableFallback('MapLibre yüklenemedi');
-      }
-    }
+    const searchInput = document.getElementById('searchInput');
+    const searchBtn = document.getElementById('searchBtn');
+    const resultsEl = document.getElementById('results');
+    const hudInfo = document.getElementById('hudInfo');
+    const distTxt = document.getElementById('distTxt');
+    const timeTxt = document.getElementById('timeTxt');
+    const speedTxt = document.getElementById('speedTxt');
+    const simBtn = document.getElementById('simBtn');
+    const gpsBtn = document.getElementById('gpsBtn');
+    const clearBtn = document.getElementById('clearBtn');
 
     const getNavPadding = () => ({ top: Math.round(window.innerHeight * 0.55), bottom: 40, left: 0, right: 0 });
     function calcBearing(start, end) {
@@ -164,7 +104,6 @@
     }
 
     function updateRouteLayer(coords) {
-      if (!map || useFallback) return;
       const gj = { type: 'Feature', geometry: { type: 'LineString', coordinates: coords } };
       if (map.getSource('route')) map.getSource('route').setData(gj);
       else {
@@ -174,114 +113,69 @@
     }
 
     async function drawRoute(dest) {
-      try {
-        const res = await fetch(`https://router.project-osrm.org/route/v1/driving/${currentPos[0]},${currentPos[1]};${dest[0]},${dest[1]}?overview=full&geometries=geojson`);
-        const data = await res.json();
-        if (!data.routes?.length) return;
-        const route = data.routes[0];
-        routeCoords = route.geometry.coordinates;
-        updateRouteLayer(routeCoords);
-        if (!useFallback && map) {
-          if (destMarker) destMarker.remove();
-          destMarker = new maplibregl.Marker({ color: '#ef4444' }).setLngLat(dest).addTo(map);
-          map.easeTo({ center: currentPos, bearing: routeCoords.length>1 ? calcBearing(routeCoords[0], routeCoords[1]) : 0, pitch: 65, zoom: 16.5, padding: getNavPadding(), duration: 900 });
-        }
-        document.getElementById('distTxt').textContent = `${(route.distance/1000).toFixed(1)} km`;
-        document.getElementById('timeTxt').textContent = `${Math.max(1, Math.round(route.duration/60))} dk`;
-        document.getElementById('hudInfo').style.display = 'flex';
-      } catch (e) {
-        showStatus('Rota servisine ulaşılamadı');
-      }
+      const res = await fetch(`https://router.project-osrm.org/route/v1/driving/${currentPos[0]},${currentPos[1]};${dest[0]},${dest[1]}?overview=full&geometries=geojson`);
+      const data = await res.json();
+      if (!data.routes?.length) return;
+      const route = data.routes[0];
+      routeCoords = route.geometry.coordinates;
+      updateRouteLayer(routeCoords);
+      if (destMarker) destMarker.remove();
+      destMarker = new maplibregl.Marker({ color: '#ef4444' }).setLngLat(dest).addTo(map);
+      distTxt.textContent = `${(route.distance/1000).toFixed(1)} km`;
+      timeTxt.textContent = `${Math.max(1, Math.round(route.duration/60))} dk`;
+      hudInfo.style.display = 'flex';
+      map.easeTo({ center: currentPos, bearing: routeCoords.length>1 ? calcBearing(routeCoords[0], routeCoords[1]) : 0, pitch: 65, zoom: 16.5, padding: getNavPadding(), duration: 900 });
     }
 
     async function searchPlace() {
-      const q = document.getElementById('searchInput').value.trim();
-      if (!q) return;
-      const resultsEl = document.getElementById('results');
-      try {
-        const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=5&countrycodes=tr&q=${encodeURIComponent(q)}`);
-        const items = await res.json();
-        resultsEl.innerHTML = '';
-        if (!items.length) { resultsEl.style.display = 'none'; return; }
-        items.forEach(item => {
-          const div = document.createElement('div');
-          div.className = 'result-item';
-          div.textContent = item.display_name;
-          div.onclick = () => {
-            resultsEl.style.display = 'none';
-            document.getElementById('searchInput').value = item.display_name.split(',')[0];
-            drawRoute([parseFloat(item.lon), parseFloat(item.lat)]);
-          };
-          resultsEl.appendChild(div);
-        });
-        resultsEl.style.display = 'block';
-      } catch (e) {
-        showStatus('Arama yapılamadı');
-      }
+      const q = searchInput.value.trim(); if (!q) return;
+      const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=5&countrycodes=tr&q=${encodeURIComponent(q)}`);
+      const items = await res.json();
+      resultsEl.innerHTML = '';
+      if (!items.length) { resultsEl.style.display = 'none'; return; }
+      items.forEach(item => {
+        const div = document.createElement('div'); div.className = 'result-item'; div.textContent = item.display_name;
+        div.onclick = () => { resultsEl.style.display = 'none'; searchInput.value = item.display_name.split(',')[0]; drawRoute([parseFloat(item.lon), parseFloat(item.lat)]); };
+        resultsEl.appendChild(div);
+      });
+      resultsEl.style.display = 'block';
     }
 
-    document.getElementById('searchBtn').onclick = searchPlace;
-    document.getElementById('searchInput').addEventListener('keydown', e => { if (e.key === 'Enter') searchPlace(); });
+    searchBtn.onclick = searchPlace;
+    searchInput.addEventListener('keydown', e => { if (e.key === 'Enter') searchPlace(); });
+    map.on('click', e => drawRoute([e.lngLat.lng, e.lngLat.lat]));
 
-    function stopSim() {
-      if (simTimer) { clearInterval(simTimer); simTimer = null; }
-      const simBtn = document.getElementById('simBtn');
-      simBtn.classList.remove('active');
-      simBtn.textContent = 'Simülasyon';
-      document.getElementById('speedTxt').textContent = '0 km/s';
-    }
-
-    document.getElementById('simBtn').onclick = () => {
+    function stopSim() { if (simTimer) { clearInterval(simTimer); simTimer = null; } simBtn.classList.remove('active'); simBtn.textContent = 'Simülasyon'; speedTxt.textContent = '0 km/s'; }
+    simBtn.onclick = () => {
       if (simTimer) { stopSim(); return; }
-      if (!routeCoords.length) {
-        if (useFallback) {
-          routeCoords = [currentPos, [currentPos[0] + 0.01, currentPos[1] + 0.01]];
-        } else {
-          alert('Önce bir hedef seçin.');
-          return;
-        }
-      }
-      simIndex = 0;
-      const simBtn = document.getElementById('simBtn');
-      simBtn.classList.add('active');
-      simBtn.textContent = 'Durdur';
-      document.getElementById('speedTxt').textContent = '62 km/s';
+      if (!routeCoords.length) { alert('Önce bir hedef seçin.'); return; }
+      simIndex = 0; simBtn.classList.add('active'); simBtn.textContent = 'Durdur'; speedTxt.textContent = '62 km/s';
       simTimer = setInterval(() => {
         if (simIndex >= routeCoords.length - 1) { stopSim(); return; }
-        const curr = routeCoords[simIndex], next = routeCoords[simIndex + 1];
-        currentPos = curr;
-        if (!useFallback && map) {
-          map.easeTo({ center: curr, bearing: calcBearing(curr, next), pitch: 65, zoom: 17, padding: getNavPadding(), duration: 380 });
-        }
+        const curr = routeCoords[simIndex], next = routeCoords[simIndex + 1]; currentPos = curr;
+        map.easeTo({ center: curr, bearing: calcBearing(curr, next), pitch: 65, zoom: 17, padding: getNavPadding(), duration: 380 });
         simIndex++;
       }, 400);
     };
 
-    document.getElementById('gpsBtn').onclick = () => {
-      const gpsBtn = document.getElementById('gpsBtn');
+    gpsBtn.onclick = () => {
       if (watchId !== null) { navigator.geolocation.clearWatch(watchId); watchId = null; gpsBtn.classList.remove('active'); return; }
       gpsBtn.classList.add('active');
       watchId = navigator.geolocation.watchPosition(pos => {
         const nextPos = [pos.coords.longitude, pos.coords.latitude];
         const bearing = pos.coords.heading != null ? pos.coords.heading : calcBearing(currentPos, nextPos);
         currentPos = nextPos;
-        document.getElementById('speedTxt').textContent = `${pos.coords.speed ? Math.round(pos.coords.speed*3.6) : 0} km/s`;
-        if (!useFallback && map) {
-          map.easeTo({ center: currentPos, bearing, pitch: 65, zoom: 17, padding: getNavPadding(), duration: 500 });
-        }
-      }, err => showStatus('Konum: ' + err.message), { enableHighAccuracy: true, maximumAge: 1000 });
+        speedTxt.textContent = `${pos.coords.speed ? Math.round(pos.coords.speed*3.6) : 0} km/s`;
+        map.easeTo({ center: currentPos, bearing, pitch: 65, zoom: 17, padding: getNavPadding(), duration: 500 });
+      }, err => alert('Konum hatası: ' + err.message), { enableHighAccuracy: true, maximumAge: 1000 });
     };
 
-    document.getElementById('clearBtn').onclick = () => {
-      stopSim();
-      routeCoords = [];
+    clearBtn.onclick = () => {
+      stopSim(); routeCoords = [];
       if (destMarker) { destMarker.remove(); destMarker = null; }
-      if (!useFallback && map && map.getSource('route')) map.getSource('route').setData({ type: 'FeatureCollection', features: [] });
-      document.getElementById('hudInfo').style.display = 'none';
-      document.getElementById('results').style.display = 'none';
+      if (map.getSource('route')) map.getSource('route').setData({ type: 'FeatureCollection', features: [] });
+      hudInfo.style.display = 'none'; resultsEl.style.display = 'none';
     };
-
-    initMap();
   </script>
 </body>
 </html>
