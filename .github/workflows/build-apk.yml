@@ -24,29 +24,48 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Bağımlılıkları yükle
-        run: npm install
+      - name: ZIP varsa ac ve proje kokunu bul
+        run: |
+          shopt -s nullglob
+          zips=(*.zip */*.zip)
+          if [ ${#zips[@]} -gt 0 ]; then
+            mkdir -p _zip_out
+            unzip -o "${zips[0]}" -d _zip_out
+          fi
+
+          PKG=$(find . -maxdepth 4 -name package.json ! -path './node_modules/*' | head -n 1 || true)
+          if [ -z "$PKG" ]; then
+            echo "package.json bulunamadi"
+            exit 1
+          fi
+          APP_DIR=$(dirname "$PKG")
+          echo "APP_DIR=$APP_DIR" >> $GITHUB_ENV
+          echo "Kullanilan klasor: $APP_DIR"
+
+      - name: Bagimliliklari yukle
+        run: npm --prefix "$APP_DIR" install
 
       - name: Android platformunu ekle ve senkronize et
         run: |
-          if [ ! -d "android" ]; then
-            npx cap add android
+          if [ ! -d "$APP_DIR/android" ]; then
+            npx --prefix "$APP_DIR" cap add android
           fi
-          npx cap sync android
+          npx --prefix "$APP_DIR" cap sync android
 
-      - name: Konum ve İnternet izinlerini ekle
+      - name: Konum ve Internet izinlerini ekle
         run: |
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          grep -q "ACCESS_FINE_LOCATION" "$MANIFEST" || sed -i 's|<uses-permission android:name="android.permission.INTERNET" />|<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />|' "$MANIFEST"
+          MANIFEST="$APP_DIR/android/app/src/main/AndroidManifest.xml"
+          if [ -f "$MANIFEST" ]; then
+            grep -q "ACCESS_FINE_LOCATION" "$MANIFEST" || sed -i 's|<uses-permission android:name="android.permission.INTERNET" />|<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />|' "$MANIFEST"
+          fi
 
       - name: Debug APK derle
-        working-directory: android
         run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug
+          chmod +x "$APP_DIR/android/gradlew"
+          (cd "$APP_DIR/android" && ./gradlew assembleDebug)
 
-      - name: APK dosyasını yükle
+      - name: APK dosyasini yukle
         uses: actions/upload-artifact@v4
         with:
           name: navigasyon-3d-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: "**/app/build/outputs/apk/debug/app-debug.apk"
